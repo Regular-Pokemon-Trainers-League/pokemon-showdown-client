@@ -6,6 +6,6 @@ $PokemonServers = array (
     'name' => 'Smogon University',
     'id' => 'showdown',
     'server' => 'sim.psim.us',
-    'port' => 8000,
+    'port' => 8080,
   ),
 );

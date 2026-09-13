@@ -66,7 +66,7 @@ if (@$_POST['act'] === 'editserver') {
 		if (substr($loc, -8) === '.psim.us') $loc = substr($loc, 0, -8);
 		$parts = explode(':', $loc);
 		$server = $loc;
-		$port = 8000;
+		$port = 8880;
 		if (@$parts[1]) {
 			$port = intval($parts[1]);
 			$server = $parts[0];

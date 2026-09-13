@@ -59,7 +59,7 @@ if ($config['host'] !== 'showdown') {
 		if (isset($config['port'])) {
 			$config['id'] .= ':' . $config['port'];
 		} else {
-			$config['port'] = ($protocol === 'http:' ? 8000 : 443); // default port
+			$config['port'] = ($protocol === 'http:' ? 8880 : 443); // default port
 		}
 
 		// see if this is actually a registered server

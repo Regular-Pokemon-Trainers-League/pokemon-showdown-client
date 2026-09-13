@@ -337,7 +337,7 @@ export class PSStorage {
 			if (location.host === 'localhost.psim.us' || /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\.psim\.us/.test(location.host)) {
 				// normally we assume HTTPS means HTTPS, but make an exception for
 				// localhost and IPs which generally can't have a signed cert anyway.
-				Config.server.port = 8000;
+				Config.server.port = 8880;
 				(Config.server as any).https = false;
 			}
 			if (Config.server.registered && Config.server.id !== 'showdown' && Config.server.id !== 'smogtours') {
