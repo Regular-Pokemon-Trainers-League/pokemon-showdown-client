@@ -2,21 +2,28 @@
 'use strict';
 
 const fs = require('node:fs');
-const path = require('path');
 const child_process = require('node:child_process');
-const { log } = require("console");
 
 process.chdir(__dirname + '/..');
 
-// if (!fs.existsSync('caches/pokemon-showdown')) {
-// 	child_process.execSync('git clone https://github.com/Regular-Pokemon-Trainers-League/pokemon-showdown.git', {
-// 		cwd: 'caches',
-// 	});
-// }
+fs.mkdirSync('play.pokemonshowdown.com/data', { recursive: true });
 
-// process.stdout.write("Syncing data from Git repository... ");
-// child_process.execSync('git pull', {cwd: 'caches/pokemon-showdown'});
-// child_process.execSync('npm run build', {cwd: 'caches/pokemon-showdown'});
+const noUpdate = process.argv.includes('--no-update');
+if (!fs.existsSync('caches/pokemon-showdown')) {
+	if (noUpdate) {
+		console.error('Missing caches/pokemon-showdown. Check out the server before using --no-update.');
+		process.exit(1);
+	}
+	child_process.execSync('git clone https://github.com/smogon/pokemon-showdown.git', {
+		cwd: 'caches',
+	});
+}
+
+process.stdout.write(
+	noUpdate ? "Building data from existing server checkout... " : "Syncing data from Git repository... "
+);
+if (!noUpdate) child_process.execSync('git pull', { cwd: 'caches/pokemon-showdown' });
+child_process.execSync('npm run build', { cwd: 'caches/pokemon-showdown' });
 console.log("DONE");
 
 const Dex = require('../caches/pokemon-showdown/dist/sim/dex').Dex;
@@ -1402,8 +1409,9 @@ process.stdout.write("Building `data/moves,items,abilities,typechart,learnsets.j
 	const Moves = requireNoCache('../caches/pokemon-showdown/dist/data/moves.js').Moves;
 	for (const id in Moves) {
 		const move = Dex.moves.get(Moves[id].name);
-		if (move.desc) Moves[id].desc = move.desc;
-		if (move.shortDesc) Moves[id].shortDesc = move.shortDesc;
+		const text = Dex.text.get(move);
+		if (text.desc) Moves[id].desc = text.desc;
+		if (text.shortDesc) Moves[id].shortDesc = text.shortDesc;
 		if (move.basePowerCallback) Moves[id].basePowerCallback = true;
 	}
 	const buf = 'exports.BattleMovedex = ' + es3stringify(Moves) + ';';
@@ -1419,8 +1427,9 @@ process.stdout.write("Building `data/moves,items,abilities,typechart,learnsets.j
 	const Items = requireNoCache('../caches/pokemon-showdown/dist/data/items.js').Items;
 	for (const id in Items) {
 		const item = Dex.items.get(Items[id].name);
-		if (item.desc) Items[id].desc = item.desc;
-		if (item.shortDesc) Items[id].shortDesc = item.shortDesc;
+		const text = Dex.text.get(item);
+		if (text.desc) Items[id].desc = text.desc;
+		if (text.shortDesc) Items[id].shortDesc = text.shortDesc;
 	}
 	const buf = 'exports.BattleItems = ' + es3stringify(Items) + ';';
 	fs.writeFileSync('play.pokemonshowdown.com/data/items.js', buf);
@@ -1434,8 +1443,9 @@ process.stdout.write("Building `data/moves,items,abilities,typechart,learnsets.j
 	const Abilities = requireNoCache('../caches/pokemon-showdown/dist/data/abilities.js').Abilities;
 	for (const id in Abilities) {
 		const ability = Dex.abilities.get(Abilities[id].name);
-		if (ability.desc) Abilities[id].desc = ability.desc;
-		if (ability.shortDesc) Abilities[id].shortDesc = ability.shortDesc;
+		const text = Dex.text.get(ability);
+		if (text.desc) Abilities[id].desc = text.desc;
+		if (text.shortDesc) Abilities[id].shortDesc = text.shortDesc;
 	}
 	const buf = 'exports.BattleAbilities = ' + es3stringify(Abilities) + ';';
 	fs.writeFileSync('play.pokemonshowdown.com/data/abilities.js', buf);
@@ -1493,69 +1503,11 @@ process.stdout.write("Building `data/moves,items,abilities,typechart,learnsets.j
 }
 
 /*********************************************************
- * Build text.js
+ * Build text/*.js
  *********************************************************/
 
 {
-	const textData = Dex.loadTextData();
-	const Text = textData.Default;
-
-	function assignData(id, entry) {
-		for (const key in entry) {
-			if (['name', 'desc', 'shortDesc'].includes(key)) continue;
-			const textEntry = Text[id] || (Text[id] = {});
-			if (key.startsWith('gen')) {
-				for (const modKey in entry[key]) {
-					if (['desc', 'shortDesc'].includes(key)) continue;
-					textEntry[modKey + 'Gen' + key.charAt(3)] = entry[key][modKey];
-				}
-			} else {
-				textEntry[key] = entry[key];
-			}
-		}
-	}
-
-	for (const id in textData.Moves) assignData(id, textData.Moves[id]);
-	for (const id in textData.Abilities) assignData(id, textData.Abilities[id]);
-	for (const id in textData.Items) assignData(id, textData.Items[id]);
-
-	const buf = 'exports.BattleText = ' + es3stringify(Text) + ';';
-	fs.writeFileSync('play.pokemonshowdown.com/data/text.js', buf);
-}
-
-/*********************************************************
- * Build announce.js
- *********************************************************/
-
-{
-	const mm = require('music-metadata');
-	const announcePath = 'play.pokemonshowdown.com/audio/announcer';
-	const EXTENSION = '.wav';
-
-	var durations = {};
-
-	fs.readdir(announcePath, async function(err, files) {
-		if(err) {
-			console.error('Could not read audio files from folder: ' + announcePath)
-		}
-
-		const audioFiles = files.filter(file => {
-			return path.extname(file).toLowerCase() === EXTENSION;
-		});
-		
-		var wait = new Promise((resolve, reject) => {
-			audioFiles.forEach(async element => {
-				const metadata = await mm.parseFile(announcePath + '/' + element);
-				durations[element] = metadata.format.duration;
-				if(Object.keys(durations).length == audioFiles.length) resolve();
-			});
-		});
-
-		wait.then(() => {
-			const buf = 'exports.AnnounceDurations = ' + es3stringify(durations) + ';';
-			fs.writeFileSync('play.pokemonshowdown.com/data/announce.js', buf);
-		});
-	});
+	require('./build-translations').buildTextFiles(Dex);
 }
 
 console.log("DONE");

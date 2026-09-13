@@ -8,15 +8,29 @@
 import { Config, PS, PSRoom, type RoomID, type RoomOptions } from "./client-main";
 import { PSPanelWrapper, PSRoomPanel } from "./panels";
 import type { RoomInfo } from "./panel-mainmenu";
-import { Dex, toID } from "./battle-dex";
+import { Dex, TL, toID } from "./battle-dex";
+
+const LANGUAGE_ROOM_IDS: Record<string, readonly string[]> = {
+	it: ['italiano'],
+	es: ['espanol', 'espaol'],
+	'zh-cn': ['chinese'],
+	'zh-tw': ['chinese'],
+	hi: ['hindi'],
+	fr: ['franais', 'francais'],
+	pt: ['portugus', 'portugues'],
+	ja: ['japanese'],
+	nl: ['nederlands'],
+	de: ['deutsche'],
+	ko: ['korean'],
+};
 
 export class RoomsRoom extends PSRoom {
 	override readonly classType: string = 'rooms';
 	constructor(options: RoomOptions) {
 		super(options);
-		if (Object.keys(PS.prefs.serversettings).length) {
-			PS.send(`/updatesettings ${JSON.stringify(PS.prefs.serversettings)}`);
-		}
+		const settings = { ...PS.prefs.serversettings };
+		settings.language ||= Dex.text.getBrowserLanguage();
+		PS.send(`/updatesettings ${JSON.stringify(settings)}`);
 		PS.send(`/cmd rooms`);
 	}
 }
@@ -55,6 +69,11 @@ class RoomsPanel extends PSRoomPanel {
 	changeSearch = (ev: Event) => {
 		const target = ev.currentTarget as HTMLInputElement;
 		if (target.selectionStart !== target.selectionEnd) return;
+		if (target.value.startsWith('/')) {
+			this.updateRoomList(target.value);
+			this.forceUpdate();
+			return;
+		}
 		this.updateRoomList(target.value);
 		this.forceUpdate();
 	};
@@ -80,20 +99,26 @@ class RoomsPanel extends PSRoomPanel {
 			ev.preventDefault();
 		} else if (ev.keyCode === 13) { // enter
 			const target = ev.currentTarget as HTMLInputElement;
-			let value = this.getRoomListFocusTitle() || target.value;
-			const arrowIndex = value.indexOf(' \u21d2 ');
-			if (arrowIndex >= 0) value = value.slice(arrowIndex + 3);
-			if (!/^[a-z0-9-]$/.test(value)) value = toID(value);
+			let value = target.value.startsWith('/') ? target.value : this.getRoomListFocusTitle() || target.value;
 			ev.preventDefault();
 			ev.stopImmediatePropagation();
 			target.value = '';
 			this.updateRoomList('');
+			if (value.startsWith('/')) {
+				PS.join('dm-' as RoomID);
+				PS.rooms['dm-']?.send(value, target);
+				return;
+			}
+
+			const arrowIndex = value.indexOf(' \u21d2 ');
+			if (arrowIndex >= 0) value = value.slice(arrowIndex + 3);
+			if (!/^[a-z0-9-]$/.test(value)) value = toID(value);
 
 			PS.join(value as RoomID);
 		}
 	};
 	updateRoomList(search?: string) {
-		if (search) search = toID(search);
+		if (search && !search.startsWith('/')) search = toID(search);
 		const forceNoAutocomplete = this.search === `${search || ''}-`;
 		if (search || this.search) {
 			if (search === undefined || search === this.search) return;
@@ -106,15 +131,26 @@ class RoomsPanel extends PSRoomPanel {
 		}
 	}
 	getRoomList(forceNoAutocomplete?: boolean): RoomsSection[] {
+		if (this.search.startsWith('/')) {
+			return [[TL`Command`, [{
+				title: TL`Console`, id: 'dm-' as RoomID, desc: TL`Enter = run command ${this.search}`,
+			}]]];
+		}
 		const searchid = toID(this.search);
 
 		if (!searchid) {
 			const roomsCache = PS.mainmenu.roomsCache;
 			let spotLightLabel = '';
-			const officialRooms = [], chatRooms = [], hiddenRooms = [], spotLightRooms = [];
+			const languageRooms = [], officialRooms = [], chatRooms = [], hiddenRooms = [], spotLightRooms = [];
+			const languageRoomIDs = LANGUAGE_ROOM_IDS[Dex.text.getLanguage()] || [];
+			const languageRoom = languageRoomIDs.map(roomid =>
+				roomsCache.chat?.find(room => room.id === roomid || toID(room.title) === roomid)
+			).find(room => !!room && room.privacy !== 'hidden');
 			for (const room of roomsCache.chat || []) {
 				if (room.section !== this.section && this.section !== '') continue;
-				if (room.privacy === 'hidden') {
+				if (room === languageRoom) {
+					languageRooms.push(room);
+				} else if (room.privacy === 'hidden') {
 					hiddenRooms.push(room);
 				} else if (room.spotlight) {
 					spotLightLabel = room.spotlight;
@@ -126,10 +162,11 @@ class RoomsPanel extends PSRoomPanel {
 				}
 			}
 			return [
-				["Official chat rooms", officialRooms],
+				[TL`Language room`, languageRooms],
+				[TL`Official chat rooms`, officialRooms],
 				[spotLightLabel, spotLightRooms],
-				["Chat rooms", chatRooms],
-				["Hidden rooms", hiddenRooms],
+				[TL`Chat rooms`, chatRooms],
+				[TL`Hidden rooms`, hiddenRooms],
 			];
 		}
 
@@ -142,7 +179,7 @@ class RoomsPanel extends PSRoomPanel {
 			for (const title of room.subRooms) {
 				roomList.push({
 					title,
-					desc: `(Subroom of ${room.title})`,
+					desc: TL`(Subroom of ${room.title})`,
 				});
 			}
 		}
@@ -161,7 +198,7 @@ class RoomsPanel extends PSRoomPanel {
 		));
 
 		const hidden: RoomsSection[] = !exactMatch ?
-			[["Possible secret room", [{ title: this.search, desc: "(Private room?)" }]]] : [];
+			[[TL`Possible secret room`, [{ title: this.search, desc: TL`(Private room?)` }]]] : [];
 
 		const autoFill = this.lastKeyCode !== 127 && this.lastKeyCode >= 32;
 		if (autoFill && !forceNoAutocomplete) {
@@ -186,10 +223,10 @@ class RoomsPanel extends PSRoomPanel {
 				this.search += '-';
 			}
 
-			return [["Search results", results], ...hidden];
+			return [[TL`Search results`, results], ...hidden];
 		}
 
-		return [...hidden, ["Search results", results]];
+		return [...hidden, [TL`Search results`, results]];
 	}
 	override render() {
 		if (this.hidden && PS.isVisiblePanel(this.props.room)) this.hidden = false;
@@ -201,37 +238,37 @@ class RoomsPanel extends PSRoomPanel {
 
 		return <PSPanelWrapper room={this.props.room}><div class="pad">
 			<button class="button" style="float:right;font-size:10pt;margin-top:3px" onClick={this.hide}>
-				<i class="fa fa-caret-right" aria-hidden></i> Hide
+				<i class="fa fa-caret-right" aria-hidden></i> {TL`[Hide]`}
 			</button>
 			<div class="roomcounters">
-				<a class="button" href="users" title="Find an online user">
+				<a class="button" href="users" title={TL`Find an online user`}>
 					<span
-						class="pixelated usercount"
-						title="Picaro is a well known and friendly member of the Waugatuck Wonders, and he represents our chatrooms."
+						class={`pixelated usercount${Dex.afdMode === true ? ' afd' : ''}`}
+						title={TL`Picaro is a well known and friendly member of the Waugatuck Wonders, and he represents our chatrooms.`}
 					></span>
-					<strong>{rooms.userCount || '-'}</strong> users online
+					<strong>{rooms.userCount || '-'}</strong> {TL`users online`}
 				</a> {}
-				<a class="button" href="battles" title="Watch an active battle">
+				<a class="button" href="battles" title={TL`Watch an active battle`}>
 					<span
-						class="pixelated battlecount"
-						title="Big Gonzo is the original K.O. trophy winner for the San Francisco Smog! He's now retired and represents our battles."
+						class={`pixelated battlecount${Dex.afdMode ? ' afd' : ''}`}
+						title={`Big Gonzo is the original K.O. trophy winner for the San Francisco Smog! He's now retired and represents our battles.`}
 					></span>
-					<strong>{rooms.battleCount || '-'}</strong> active battles
+					<strong>{rooms.battleCount || '-'}</strong> {TL`active battles`}
 				</a>
 			</div>
 			{!!PS.leftPanelWidth && Config.includes?.roomlistTopHTML && (
 				<div dangerouslySetInnerHTML={{ __html: Config.includes.roomlistTopHTML }} />
 			)}
 			<div>
-				<select name="sections" class="button" onChange={this.changeSection}>
-					<option value="">(All rooms)</option>
+				<select name="sections" class="select" onChange={this.changeSection}>
+					<option value="">{TL`(All rooms)`}</option>
 					{rooms.sectionTitles?.map(title => {
 						return <option value={title}> {title} </option>;
 					})}
 				</select>
 				<p><input
 					type="search" name="roomsearch" class="textbox autofocus" style="width: 100%; max-width: 480px"
-					placeholder="Join or search for rooms" autocomplete="off"
+					placeholder={TL`Join or search for rooms`} autocomplete="off"
 					onInput={this.changeSearch} onKeyDown={this.keyDownSearch} onBlur={this.handleOnBlur}
 				/></p>
 			</div>
@@ -244,14 +281,14 @@ class RoomsPanel extends PSRoomPanel {
 	renderRoomList() {
 		const roomsCache = PS.mainmenu.roomsCache;
 		if (roomsCache.userCount === undefined) {
-			return <div class="roomlist"><h2>Official chat rooms</h2><p><em>Connecting...</em></p></div>;
+			return <div class="roomlist"><h2>{TL`Official chat rooms`}</h2><p><em>{TL`Connecting...`}</em></p></div>;
 		}
 		if (this.search) {
 			// do nothing
 		} else if (PS.isOffline) {
-			return <div class="roomlist"><h2>Offline</h2></div>;
+			return <div class="roomlist"><h2>{TL`Offline`}</h2></div>;
 		} else if (roomsCache.userCount === undefined) {
-			return <div class="roomlist"><h2>Official chat rooms</h2><p><em>Connecting...</em></p></div>;
+			return <div class="roomlist"><h2>{TL`Official chat rooms`}</h2><p><em>{TL`Connecting...`}</em></p></div>;
 		}
 
 		// Descending order
@@ -269,13 +306,13 @@ class RoomsPanel extends PSRoomPanel {
 				<div class="roomlist">
 					<h2>{title}</h2>
 					{sortedRooms.map((roomInfo, i) => <div key={roomInfo.title}>
-						<a href={`/${toID(roomInfo.title)}`} class={`blocklink${i === index ? " cur" : ''}`}>
-							{roomInfo.userCount !== undefined && <small style="float:right">({roomInfo.userCount} users)</small>}
+						<a href={`/${roomInfo.id || toID(roomInfo.title)}`} class={`blocklink${i === index ? " cur" : ''}`}>
+							{roomInfo.userCount !== undefined && <small style="float:right">({TL`${roomInfo.userCount} users`})</small>}
 							<strong><i class="fa fa-comment-o" aria-hidden></i> {roomInfo.title}<br /></strong>
 							<small>{roomInfo.desc || ''}</small>
 						</a>
 						{roomInfo.subRooms && <div class="subrooms">
-							<i class="fa fa-level-up fa-rotate-90" aria-hidden></i> Subrooms: {}
+							<i class="fa fa-level-up fa-rotate-90" aria-hidden></i> {TL.label(TL`Subrooms`)}
 							{roomInfo.subRooms.map(roomName => [<a href={`/${toID(roomName)}`} class="blocklink">
 								<i class="fa fa-comment-o" aria-hidden></i> <strong>{roomName}</strong>
 							</a>, ' '])}
