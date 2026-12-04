@@ -11,7 +11,7 @@ AddType application/x-tgz .tgz
 AddType application/x-chrome-extension .crx
 AddType application/x-web-app-manifest+json .webapp
 
-<filesMatch "^caches/index-(old|new)\.html$">
+<filesMatch "^index-(old|new|test)\.html$">
   FileETag None
   <ifModule mod_headers.c>
      Header unset ETag
@@ -22,7 +22,7 @@ AddType application/x-web-app-manifest+json .webapp
 </filesMatch>
 
 <filesMatch "colors\.json$">
-    Header set Access-Control-Allow-Origin "*" 
+    Header set Access-Control-Allow-Origin "*"
     Header set Access-Control-Allow-Methods "GET,POST,OPTIONS"
 </filesMatch>
 
@@ -126,10 +126,13 @@ RewriteCond %{DOCUMENT_ROOT}/$1 !-d
 RewriteRule ^([A-Za-z0-9][A-Za-z0-9-]*)/$ /$1 [R=301,L]
 
 # Anything that looks like a roomid: connect to the server
+RewriteCond %{DOCUMENT_ROOT}/caches/index-test.html -f
+RewriteRule ^index-test\.html$ ./caches/index-test.html [L,E=INDEX_PAGE:1]
+RewriteRule ^oldclient$ ./caches/index-old.html [L,E=INDEX_PAGE:1]
 RewriteCond %{HTTP_COOKIE} ^.*preactalpha=1.*$
 RewriteRule ^(|[A-Za-z0-9][A-Za-z0-9-]*)$ ./caches/index-new.html [L,E=INDEX_PAGE:1]
 RewriteRule ^$ - [E=INDEX_PAGE:1]
-RewriteRule ^(preactalpha|preactbeta|beta|dev|development|login|users|(dm|challenge|user|viewuser|ladder)-[a-z0-9-]*)$ ./caches/index-new.html [L,E=INDEX_PAGE:1]
+RewriteRule ^(newclient|preactalpha|preactbeta|beta|dev|development|login|users|(dm|challenge|user|viewuser|ladder)-[a-z0-9-]*)$ ./caches/index-new.html [L,E=INDEX_PAGE:1]
 RewriteRule ^(|[A-Za-z0-9][A-Za-z0-9-]*)$ ./caches/index-old.html [L,E=INDEX_PAGE:1]
 
 # RewriteRule ^crossprotocol\.html$ - [E=CROSSPROTOCOL:1]
@@ -170,6 +173,7 @@ RewriteRule ^~~([^:/]*):([0-9]*)(/.*)?$ http://rptl.us:8880$3 [R=301,L]
 RewriteRule ^backup/ - [F]
 RewriteRule ^\.git/ - [F]
 RewriteRule ^lib/ - [F]
+RewriteRule ^ads\.txt$ https://config.playwire.com/dyn_ads/1025841/77767/ads.txt [R=302,L]
 
 # Disallow direct access to caches
 RewriteCond %{THE_REQUEST} \s/caches/

@@ -158,7 +158,7 @@ export class BattleTooltips {
 	// Shorter time will cause the button to click
 	static LONG_TAP_DELAY = 500; // ms
 	static LONG_CLICK_DELAY = 700; // ms
-	static longTapTimeout: ReturnType<typeof setTimeout> | null = null;
+	static longTapTimeout: Timeout | null = null;
 	static elem: HTMLDivElement | null = null;
 	static parentElem: HTMLElement | null = null;
 	static isLocked = false;
@@ -222,7 +222,8 @@ export class BattleTooltips {
 		$elem.on('click.battleTooltips', '.has-tooltip', this.clickTooltipEvent);
 		$elem.on('focus.battleTooltips', '.has-tooltip', this.showTooltipEvent);
 		$elem.on('mouseout.battleTooltips', '.has-tooltip', BattleTooltips.unshowTooltip);
-		$elem.on('mousedown.battleTooltips', '.has-tooltip', this.holdLockTooltipEvent);
+		const pressEvent = window.PointerEvent ? 'pointerdown' : 'mousedown';
+		$elem.on(`${pressEvent}.battleTooltips`, '.has-tooltip', this.holdLockTooltipEvent);
 		$elem.on('blur.battleTooltips', '.has-tooltip', BattleTooltips.unshowTooltip);
 		$elem.on('mouseup.battleTooltips', '.has-tooltip', BattleTooltips.unshowTooltip);
 
@@ -268,10 +269,13 @@ export class BattleTooltips {
 	 * (Namely, a long-tap or long-click)
 	 */
 	holdLockTooltipEvent = (e: JQuery.TriggeredEvent) => {
+		// Safari iOS simulates a mouse click (mousedown) after a touchend
+		// we need to ignore it so we don't hide the locked tooltip when this happens
+		if (e.type === 'pointerdown' && (e.originalEvent as PointerEvent).pointerType === 'touch') return;
 		if (BattleTooltips.isLocked) BattleTooltips.hideTooltip();
 		const target = e.currentTarget as HTMLElement;
 		this.showTooltip(target);
-		const isClick = (e.type === 'mousedown' && target.tagName === 'BUTTON');
+		const isClick = (e.type !== 'touchstart' && target.tagName === 'BUTTON');
 
 		BattleTooltips.longTapTimeout = setTimeout(() => {
 			BattleTooltips.longTapTimeout = null;
@@ -911,12 +915,14 @@ export class BattleTooltips {
 	showPokemonTooltip(
 		clientPokemon: Pokemon | null, serverPokemon?: ServerPokemon | null, isActive?: boolean, illusionIndex?: number
 	) {
+		// we're not at queue end, and serverPokemon is for a future state
+		if (clientPokemon && !this.battle.atQueueEnd) serverPokemon = null;
 		const pokemon = clientPokemon || serverPokemon!;
 		let text = '';
 		let genderBuf = '';
 		const gender = pokemon.gender;
 		if (gender === 'M' || gender === 'F') {
-			const genderName = TL.gender[gender === 'M' ? 'male' : 'female'] || gender;
+			const genderName = TL.gender[gender] || gender;
 			genderBuf = ` <img src="${Dex.fxPrefix}gender-${gender.toLowerCase()}.png" alt="${BattleLog.escapeHTML(genderName)}" width="7" height="10" class="pixelated" /> `;
 		}
 
@@ -1053,7 +1059,7 @@ export class BattleTooltips {
 
 		// Only display when you don't also have stats
 		if (clientPokemon?.nature && !serverPokemon) {
-			const nature = TL.nature[toID(clientPokemon.nature)] || clientPokemon.nature;
+			const nature = TL.nature[clientPokemon.nature] || clientPokemon.nature;
 			let natureText = `<small>${TL.label(TL`Nature`)}</small>` + nature;
 			text += `<p>${natureText}</p>`;
 		}
@@ -1707,11 +1713,11 @@ export class BattleTooltips {
 			if (tier.includes('No Restrictions')) max += 200;
 			else if (tier.includes('Random')) max += 20;
 		} else if (tier.includes('Champions')) {
-			min = tr(minNatureMult * (baseSpe + 20));
-			ev0 = tr((2 * baseSpe + 31) * level / 100) + 5;
-			ev84 = tr((2 * baseSpe + 31 + 21) * level / 100) + 5;
-			ev252 = tr(baseSpe + 32 + 20);
-			max = tr(maxNatureMult * (baseSpe + 32 + 20));
+			ev0 = Dex.getChampionsStat('spe', baseSpe, 0, level);
+			ev84 = Dex.getChampionsStat('spe', baseSpe, 11, level);
+			ev252 = Dex.getChampionsStat('spe', baseSpe, 32, level);
+			min = tr(minNatureMult * ev0);
+			max = tr(maxNatureMult * ev252);
 		} else if (gen < 3) {
 			max = tr((2 * baseSpe + 30 + 63) * level / 100 + 5);
 			ev252 = max;
@@ -2136,8 +2142,9 @@ export class BattleTooltips {
 	}
 	getMoveTypeText(move: Dex.Move, value: ModifiableValue, forMaxMove?: boolean | Dex.Move) {
 		const [moveType, category] = this.getMoveType(move, value, forMaxMove);
-
 		const pokemon = value.pokemon;
+		if (!pokemon) return [moveType, ''] as const;
+
 		let foeActive = [...pokemon.side.foe.active].reverse();
 		if (this.battle.gameType === 'freeforall') {
 			foeActive = [...foeActive, ...pokemon.side.active].filter(active => active !== pokemon);
@@ -2566,7 +2573,7 @@ export class BattleTooltips {
 			value.abilityModify(1.5, "Technician");
 		}
 		if (['psn', 'tox'].includes(pokemon.status) && move.category === 'Physical') {
-			value.abilityModify(1.5, "Toxic Boost");
+			value.abilityModify(this.battle.tier.includes('Champions') ? 2 : 1.5, "Toxic Boost");
 		}
 		if (['Rock', 'Ground', 'Steel'].includes(moveType) && this.battle.weather === 'sandstorm') {
 			if (value.tryAbility("Sand Force")) value.weatherModify(1.3, "Sandstorm", "Sand Force");
@@ -3005,7 +3012,8 @@ export class BattleTooltips {
 			}
 			text = '<small>' + TL.label(TL`Ability`) + '</small>' + TL`?` + TL` (${parenthetical})`;
 		}
-		return text;
+		// misbehaving ad (see 8c8b1175)
+		return text.replace(/Download/g, 'Down<!-- -->load');
 	}
 }
 
@@ -3596,7 +3604,7 @@ export class BattleStatGuesser {
 		let species = this.dex.species.get(set.species);
 		if (!species.exists) return 0;
 
-		let level = set.level || 100;
+		let level = set.level || (this.useStatPoints ? Dex.formats.get(this.formatid).defaultLevel : 100);
 
 		let baseStat = species.baseStats[stat];
 
@@ -3610,13 +3618,13 @@ export class BattleStatGuesser {
 
 		if (stat === 'hp') {
 			if (baseStat === 1) return 1;
-			if (this.useStatPoints) return baseStat + ev + 75;
+			if (this.useStatPoints) return Dex.getChampionsStat(stat, baseStat, ev, level);
 			if (this.supportsAVs) return ~~(~~(2 * baseStat + iv + 100) * level / 100 + 10) + (ev || 0);
 			return ~~(~~(2 * baseStat + iv + ~~(ev / 4) + 100) * level / 100 + 10);
 		}
 		let val = ~~(~~(2 * baseStat + iv + ~~(ev / 4)) * level / 100 + 5);
 		if (this.useStatPoints) {
-			val = baseStat + ev + 20;
+			val = Dex.getChampionsStat(stat, baseStat, ev, level);
 		} else if (!this.supportsEVs) {
 			val = ~~(~~(2 * baseStat + iv) * level / 100 + 5);
 		}
@@ -3649,12 +3657,12 @@ export function BattleStatOptimizer(set: Dex.PokemonSet, formatid: ID) {
 	if (!(useStatPoints || supportsEVs) || ignoreEVLimits) return null;
 
 	const species = dex.species.get(set.species);
-	const level = set.level || 100;
+	const level = set.level || (useStatPoints ? Dex.formats.get(formatid).defaultLevel : 100);
 	const getStat = (stat: Dex.StatNameExceptHP, ev: number, nature: Dex.Nature, statPoints: boolean) => {
 		const baseStat = species.baseStats[stat];
 		const iv = set.ivs?.[stat] || 31;
 		let val = ~~(~~(2 * baseStat + iv + ~~(ev / 4)) * level / 100 + 5);
-		if (statPoints) val = baseStat + ev + 20;
+		if (statPoints) val = Dex.getChampionsStat(stat, baseStat, ev, level);
 		if (nature.plus === stat) {
 			val *= 1.1;
 		} else if (nature.minus === stat) {

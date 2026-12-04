@@ -9,7 +9,7 @@ import preact from "../js/lib/preact";
 import { PSLoginServer } from "./client-connection";
 import { PSBackground } from "./client-core";
 import {
-	Config, PS, PSRoom, type PSRoomFocusOptions, type RoomID, type RoomOptions, type Team,
+	Config, PS, PSRoom, type PSRoomFocusOptions, type RoomID, type Team,
 } from "./client-main";
 import { PSIcon, PSPanelErrorBoundary, PSPanelWrapper, PSRoomPanel, PSView, ReconnectTimer } from "./panels";
 import type { BattlesRoom } from "./panel-battle";
@@ -47,25 +47,13 @@ export class MainMenuRoom extends PSRoom {
 		sectionTitles?: string[],
 	} = {};
 	searchCountdown: {
-		format: string, packedTeam: string, countdown: number, timer: ReturnType<typeof setInterval>,
+		format: string, packedTeam: string, countdown: number, timer: Timeout,
 	} | null = null;
 	/** used to track the moment between "search sent" and "server acknowledged search sent" */
 	teamSent: string | null = null;
 	search: { searching: string[], games: Record<RoomID, string> | null } = { searching: [], games: null };
 	disallowSpectators: boolean | null = PS.prefs.disallowspectators;
 	lastChallenged: number | null = null;
-	constructor(options: RoomOptions) {
-		super(options);
-		if (this.backlog) {
-			// these aren't set yet, but a lot of things could go wrong if we don't
-			PS.rooms[''] = this;
-			PS.mainmenu = this;
-			for (const args of this.backlog) {
-				this.receiveLine(args);
-			}
-			this.backlog = null;
-		}
-	}
 	adjustPrivacy() {
 		PS.prefs.set('disallowspectators', this.disallowSpectators);
 		if (this.disallowSpectators) return '/noreply /hidenext \n';
@@ -124,7 +112,8 @@ export class MainMenuRoom extends PSRoom {
 		PS.send(`/utm ${search.packedTeam}`);
 		PS.send(`${privacy}/search ${search.format}`);
 	};
-	override receiveLine(args: Args) {
+	override handleLine(args: Args): boolean {
+		if (super.handleLine(args)) return true;
 		const [cmd] = args;
 		switch (cmd) {
 		case 'challstr': {
@@ -144,7 +133,7 @@ export class MainMenuRoom extends PSRoom {
 				}
 				PS.user.handleAssertion(res.username, res.assertion);
 			});
-			return;
+			return true;
 		} case 'updateuser': {
 			const [, fullName, namedCode, avatar, settingsJSON] = args;
 			const named = namedCode === '1';
@@ -158,32 +147,38 @@ export class MainMenuRoom extends PSRoom {
 			void Dex.loadTextData().then(() => PS.updateTranslatedText());
 			PS.user.setName(fullName, named, avatar);
 			PS.teams.loadRemoteTeams();
-			return;
+			return true;
 		} case 'updatechallenges': {
 			const [, challengesBuf] = args;
 			this.receiveChallenges(challengesBuf);
-			return;
+			return true;
 		} case 'updatesearch': {
 			const [, searchBuf] = args;
 			this.receiveSearch(searchBuf);
-			return;
+			return true;
 		} case 'queryresponse': {
 			const [, queryId, responseJSON] = args;
 			this.handleQueryResponse(queryId as ID, JSON.parse(responseJSON));
-			return;
+			return true;
 		} case 'pm': {
 			const [, user1, user2, message] = args;
+			if (PS.isIgnored(user1)) {
+				PS.showIgnoreNotice(user1);
+				return true;
+			}
 			this.handlePM(user1, user2, message);
 			let sideRoom = PS.rightPanel as ChatRoom;
-			if (sideRoom?.type === "chat" && PS.prefs.inchatpm) sideRoom?.log?.add(args);
-			return;
+			if (sideRoom?.type === "chat" && PS.prefs.inchatpm) {
+				sideRoom.log?.add(args, undefined, undefined, PS.prefs.timestamps.chatrooms);
+			}
+			return true;
 		} case 'customgroups': {
 			const [, groupsList] = args;
 			PS.server.parseGroups(groupsList);
-			return;
+			return true;
 		} case 'formats': {
 			this.parseFormats(args);
-			return;
+			return true;
 		} case 'popup': {
 			let [, message] = args;
 			for (const roomid in PS.rooms) {
@@ -200,11 +195,12 @@ export class MainMenuRoom extends PSRoom {
 				width = 960;
 			}
 			PS.alert(message.replace(/\|\|/g, '\n'), { width });
-			return;
+			return true;
 		}
 		}
 		const lobby = PS.rooms['lobby'];
-		if (lobby) lobby.receiveLine(args);
+		if (lobby) lobby.receiveBatch([args]);
+		return true;
 	}
 	receiveChallenges(dataBuf: string) {
 		let json;
@@ -376,6 +372,7 @@ export class MainMenuRoom extends PSRoom {
 				}
 			}
 		}
+		window.BattleFormats = Dex.formats.load(BattleFormats);
 		PS.teams.update('format');
 	}
 	handlePM(user1: string, user2: string, message?: string) {
@@ -396,7 +393,7 @@ export class MainMenuRoom extends PSRoom {
 		} else {
 			room.updateTarget(pmTarget);
 		}
-		if (message) room.receiveLine([`c`, user1, message]);
+		if (message) room.receiveBatch([[`c`, user1, message]]);
 		PS.update();
 	}
 	/**
@@ -481,7 +478,7 @@ export class MainMenuRoom extends PSRoom {
 				team.uploaded = {
 					teamid: response.teamid,
 					notLoaded: false,
-					private: response.private,
+					private: response.privacy,
 				};
 				PS.rooms[`team-${team.key}`]?.update(null);
 				PS.rooms.teambuilder?.update(null);
@@ -490,11 +487,11 @@ export class MainMenuRoom extends PSRoom {
 			break;
 		case 'teamupdate':
 			for (const team of PS.teams.list) {
-				if (team.teamid === response.teamid) {
+				if (team.teamid === Number(response.teamid)) {
 					team.uploaded = {
-						teamid: response.teamid,
+						teamid: team.teamid,
 						notLoaded: false,
-						private: response.private,
+						private: response.privacy,
 					};
 					PS.rooms[`team-${team.key}`]?.update(null);
 					PS.rooms.teambuilder?.update(null);
@@ -517,47 +514,42 @@ class NewsPanel extends PSRoomPanel {
 	static getTitle() {
 		return TL`News`;
 	}
-	change = (ev: Event) => {
-		const target = ev.currentTarget as HTMLInputElement;
-		this.setClient(target.value as '0' | '1' | 'leave');
-	};
-	setClient(setting: '0' | '1' | 'leave') {
-		if (setting === '1') {
-			document.cookie = "preactalpha=1; expires=Thu, 1 Dec 2026 12:00:00 UTC; path=/";
-		} else if (setting === '0') {
-			document.cookie = "preactalpha=0; expires=Thu, 1 Dec 2026 12:00:00 UTC; path=/";
-		} else {
-			document.cookie = "preactalpha=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
-		}
-		if (setting === 'leave') {
-			document.location.href = `/`;
-		}
-	}
 	override componentDidMount() {
-		if (!document.cookie.includes('preactalpha=')) this.setClient('1');
+		super.componentDidMount();
+		this.startNewsMinimized();
 	}
+	startNewsMinimized() {
+		if (window.innerWidth < 628) {
+			// News is always minimized on mobile
+			this.props.room.minimized = true;
+			PS.mainmenu.update(null);
+			return;
+		}
+
+		const readNewsId = Number(PS.prefs.newsid);
+		if (!readNewsId) return;
+		let hasUnread = false;
+		for (const entry of this.base!.querySelectorAll('.newsentry')) {
+			const unread = Number(entry.getAttribute('data-newsid')) > readNewsId;
+			entry.classList.toggle('unread', unread);
+			if (unread) hasUnread = true;
+		}
+		if (!hasUnread) {
+			this.props.room.minimized = true;
+			PS.mainmenu.update(null);
+		}
+	}
+	markAsRead = (e: MouseEvent) => {
+		if (e.shiftKey || e.metaKey || e.ctrlKey || !window.getSelection()?.isCollapsed) return;
+		if (!PS.newsId) return;
+		PS.prefs.set('newsid', Number(PS.newsId));
+		for (const entry of this.base!.querySelectorAll('.unread')) {
+			entry.classList.remove('unread');
+		}
+	};
 	override render() {
-		const cookieSet = !document.cookie.includes('preactalpha=0');
 		return <PSPanelWrapper room={this.props.room} fullSize>
-			<div class="construction">
-				This is the client rewrite beta test.
-				<form>
-					<label class="checkbox">
-						<input type="radio" name="preactalpha" value="1" onChange={this.change} checked={cookieSet} /> {}
-						Use Rewrite always
-					</label>
-					<label class="checkbox">
-						<input type="radio" name="preactalpha" value="0" onChange={this.change} checked={!cookieSet} /> {}
-						Use Rewrite with URL
-					</label>
-					<label class="checkbox">
-						<input type="radio" name="preactalpha" value="leave" onChange={this.change} /> {}
-						Back to the old client
-					</label>
-				</form>
-				Provide feedback in <a href="development" style="color:black">the Dev chatroom</a>.
-			</div>
-			<div class="readable-bg" dangerouslySetInnerHTML={{ __html: PS.newsHTML }}></div>
+			<div class="readable-bg" onClick={this.markAsRead} dangerouslySetInnerHTML={{ __html: PS.newsHTML }}></div>
 		</PSPanelWrapper>;
 	}
 }
@@ -573,6 +565,7 @@ class MainMenuPanel extends PSRoomPanel<MainMenuRoom> {
 	override componentDidMount() {
 		super.componentDidMount();
 		this.subscribeTo(PSBackground);
+		Config.includes?.htmlDidMount?.();
 	}
 	override focus(options?: PSRoomFocusOptions) {
 		if (!options?.preventScroll) PSView.scrollToRoom();
@@ -607,9 +600,9 @@ class MainMenuPanel extends PSRoomPanel<MainMenuRoom> {
 
 		const index = PS.miniRoomList.indexOf(draggedOverRoom?.id as any);
 		if (index >= 0) {
-			PS.dragOnto(PS.rooms[draggingRoom]!, 'mini-window', index);
+			PS.dragOnto(PS.rooms[draggingRoom], 'mini-window', index);
 		} else if (PS.rooms[draggingRoom]?.location !== 'mini-window') {
-			PS.dragOnto(PS.rooms[draggingRoom]!, 'mini-window', 0);
+			PS.dragOnto(PS.rooms[draggingRoom], 'mini-window', 0);
 		}
 
 		// dropEffect !== 'none' prevents bounce-back animation in
@@ -629,8 +622,15 @@ class MainMenuPanel extends PSRoomPanel<MainMenuRoom> {
 		const room = PS.getRoom(e.currentTarget);
 		if (room) {
 			room.minimized = !room.minimized;
+			if (!room.minimized) PS.queueFocus(room);
 			this.forceUpdate();
 		}
+	};
+	handleSearchPrefs = (ev: Event) => {
+		// const setting = (ev.currentTarget as HTMLInputElement).name;
+		const value = (ev.currentTarget as HTMLInputElement).checked;
+		PS.prefs.set('serversettings', { ...PS.prefs.serversettings, allowLadderBots: value });
+		PS.send(value ? `/noreply /allowbots` : `/noreply /blockbots`);
 	};
 	renderMiniRooms() {
 		return PS.miniRoomList.map(roomid => {
@@ -709,6 +709,12 @@ class MainMenuPanel extends PSRoomPanel<MainMenuRoom> {
 			selectType="search" onSubmit={this.submitSearch}
 		>
 			<p>
+				<label class="checkbox" title={TL`Battles against bots will be unrated.`}>
+					<input
+						name="allowbots" checked={PS.prefs.serversettings.allowLadderBots || false}
+						type="checkbox" onChange={this.handleSearchPrefs}
+					/> {TL`Allow matching into bots`}
+				</label>
 				<button class="button small" data-href="battleoptions">
 					{TL`[Battle options]`} <i class="fa fa-caret-down" aria-hidden></i>
 				</button></p>
@@ -748,8 +754,15 @@ class MainMenuPanel extends PSRoomPanel<MainMenuRoom> {
 	override render() {
 		const onlineButton = ' button' + (PS.isOffline ? ' disabled' : '');
 		const tinyLayout = this.props.room.width < 620 ? ' tiny-layout' : '';
+		const logoPrefix = Config.testclient ? '' : Dex.resourcePrefix;
+		const logo = PSView.narrowMode && <img
+			class="mainmenu-logo" src={`${logoPrefix}pokemonshowdownbeta.png`}
+			srcSet={`${logoPrefix}pokemonshowdownbeta@2x.png 2x`}
+			width="146" height="44" alt="Pokémon Showdown! (beta)"
+		/>;
 		return <PSPanelWrapper room={this.props.room} onDragEnter={this.handleDragEnter}>
 			<div class={`mainmenu-mini-windows${tinyLayout}`}>
+				{tinyLayout && logo}
 				{!PS.leftPanelWidth && Config.includes?.mainmenuHTML && (
 					<div dangerouslySetInnerHTML={{ __html: Config.includes.mainmenuHTML }} />
 				)}
@@ -757,6 +770,8 @@ class MainMenuPanel extends PSRoomPanel<MainMenuRoom> {
 			</div>
 			<div class={`mainmenu${tinyLayout}`}>
 				<div class="mainmenu-left">
+					{!tinyLayout && logo}
+
 					{this.renderGames()}
 
 					{this.renderSearchButton()}
@@ -979,10 +994,11 @@ export class TeamForm extends preact.Component<{
 		let format = this.format;
 		// in tournaments, format is the custom name & teamFormat is the original format.
 		const teambuilderFormat = PS.teams.teambuilderFormat(this.props.teamFormat || format);
+		const needsTeam = !window.BattleFormats[teambuilderFormat]?.team;
 		const teamElement = this.base!.querySelector<HTMLButtonElement>('button[name=team]');
 		const teamKey = teamElement!.value;
-		const team = teamKey ? PS.teams.byKey[teamKey] : undefined;
-		if (!window.BattleFormats[teambuilderFormat]?.team && !team) {
+		const team = needsTeam && teamKey ? PS.teams.byKey[teamKey] : undefined;
+		if (needsTeam && !team) {
 			PS.alert(TL`You need to go into the Teambuilder and build a team for this format.`, {
 				parentElem: teamElement!,
 			});
@@ -1000,7 +1016,8 @@ export class TeamForm extends preact.Component<{
 			customRules.push('Item Clause = 1');
 		}
 		format = this.addCustomRules(format, customRules);
-		PS.teams.loadTeam(team).then(() => {
+		PS.teams.loadTeam(team).then(success => {
+			if (!success) return;
 			(validate === 'validate' ? this.props.onValidate : this.props.onSubmit)?.(ev, format, team);
 		});
 	};

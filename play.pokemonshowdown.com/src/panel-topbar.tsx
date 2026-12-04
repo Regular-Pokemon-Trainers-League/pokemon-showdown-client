@@ -54,11 +54,11 @@ export class PSHeader extends preact.Component {
 
 		const leftIndex = PS.leftRoomList.indexOf(draggedOverRoom);
 		if (leftIndex >= 0) {
-			PS.dragOnto(PS.rooms[draggingRoom]!, 'left', leftIndex);
+			PS.dragOnto(PS.rooms[draggingRoom], 'left', leftIndex);
 		} else {
 			const rightIndex = PS.rightRoomList.indexOf(draggedOverRoom);
 			if (rightIndex >= 0) {
-				PS.dragOnto(PS.rooms[draggingRoom]!, 'right', rightIndex);
+				PS.dragOnto(PS.rooms[draggingRoom], 'right', rightIndex);
 			} else {
 				// eslint-disable-next-line no-useless-return
 				return;
@@ -141,8 +141,12 @@ export class PSHeader extends preact.Component {
 		let className = `roomtab button${notifying}${closable}${cur}`;
 
 		let { icon, title: roomTitle } = PSHeader.roomInfo(room);
-		if (room.type === 'rooms' && PS.leftPanelWidth !== null) roomTitle = '';
+		if (room.type === 'rooms' && !PS.verticalTabs) roomTitle = '';
 		if (room.type === 'battle') className += ' roomtab-battle';
+		if (room.type === 'team' || room.type === 'viewteam') {
+			className += ' roomtab-team';
+			hoverTitle = roomTitle + (hoverTitle ? `\n${hoverTitle}` : '');
+		}
 
 		let closeButton = null;
 		if (closable) {
@@ -171,7 +175,7 @@ export class PSHeader extends preact.Component {
 	handleResize = () => {
 		if (!this.base) return;
 
-		if (PS.leftPanelWidth === null) {
+		if (PS.verticalTabs) {
 			const width = document.documentElement.clientWidth;
 			const oldNarrowMode = PSView.narrowMode;
 			PSView.narrowMode = width <= 700;
@@ -284,7 +288,7 @@ export class PSHeader extends preact.Component {
 		</div>;
 	}
 	override render() {
-		if (PS.leftPanelWidth === null) {
+		if (PS.verticalTabs) {
 			return this.renderVertical();
 		}
 		return <div id="header" class="header" role="navigation">
@@ -298,7 +302,7 @@ export class PSHeader extends preact.Component {
 				>
 					<i class={PS.prefs.mute ? 'fa fa-volume-off' : 'fa fa-volume-up'}></i>
 				</button> {}
-				<button class="icon button" data-href="options" title={TL`[Options]`} aria-label={TL`[Options]`}>
+				<button class="icon button alt-notifying" data-href="options" title={TL`[Options]`} aria-label={TL`[Options]`}>
 					<i class="fa fa-cog" aria-hidden></i>
 				</button>
 			</div>
@@ -307,7 +311,7 @@ export class PSHeader extends preact.Component {
 					<li>
 						<img
 							class="logo"
-							src={`https://${Config.routes.client}/favicon-256.png`}
+							src={`https://${Config.routes.client}/iconbeta.png`}
 							alt="Pokémon Showdown! (beta)"
 							width="48" height="48"
 						/>
@@ -339,16 +343,33 @@ export class PSMiniHeader extends preact.Component {
 	handleScroll = () => {
 		if (this.menuOpen !== !PSView.getScrollX()) this.forceUpdate();
 	};
+	renderPanelTitle(room: PSRoom, width?: number) {
+		const { icon, title } = PSHeader.roomInfo(room);
+		return <span class="mini-header-room" style={{ width }} title={title}>
+			{icon} {title}
+		</span>;
+	}
 	override render() {
 		this.menuOpen = !PSView.getScrollX();
 
-		if (PS.leftPanelWidth !== null) return null;
+		if (!PS.verticalTabs) return null;
 
+		const userColor = window.BattleLog && `color:${PS.user.away ? '#888' : BattleLog.usernameColor(PS.user.userid)}`;
+		const optionsButton = <button data-href="options" class="mini-header-right" aria-label={TL`[Options]`}>
+			{PS.user.named ? <strong style={userColor}>{PS.user.name}</strong> : <i class="fa fa-cog" aria-hidden></i>}
+		</button>;
+		const left = PSView.verticalHeaderWidth + (PSView.narrowMode ? 0 : -1);
+		if (PS.leftPanelWidth && PS.rightPanel) {
+			return <div class="mini-header mini-header-split" style={{ left }}>
+				{this.renderPanelTitle(PS.leftPanel, PS.leftPanelWidth + 1)}
+				{this.renderPanelTitle(PS.rightPanel)}
+				{optionsButton}
+			</div>;
+		}
+		const { icon, title } = PSHeader.roomInfo(PS.getPanel());
 		const notificationsCount = Object.values(PS.rooms).filter(
 			room => room !== PS.room && room?.notifications.length
 		).length;
-		const { icon, title } = PSHeader.roomInfo(PS.panel);
-		const userColor = window.BattleLog && `color:${PS.user.away ? '#888' : BattleLog.usernameColor(PS.user.userid)}`;
 		const showMenuButton = PSView.narrowMode;
 		const notifying = (
 			!showMenuButton && this.menuOpen && Object.values(PS.rooms).some(room => room!.notifications.length)
@@ -365,11 +386,9 @@ export class PSMiniHeader extends preact.Component {
 				<i class="fa fa-arrow-right" aria-hidden></i>
 			</button>
 		);
-		return <div class="mini-header" style={`left:${PSView.verticalHeaderWidth + (PSView.narrowMode ? 0 : -1)}px;`}>
+		return <div class="mini-header" style={{ left }}>
 			{menuButton}
-			<button data-href="options" class="mini-header-right" aria-label={TL`[Options]`}>
-				{PS.user.named ? <strong style={userColor}>{PS.user.name}</strong> : <i class="fa fa-cog" aria-hidden></i>}
-			</button>
+			{optionsButton}
 			{icon} {title}
 		</div>;
 	}
