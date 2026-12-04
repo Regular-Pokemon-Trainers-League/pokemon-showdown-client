@@ -36648,7 +36648,7 @@ export const BattleMoveAnims: AnimTable = {
 					opacity: 0,
 					time: 40 * i + 600,
 				}, 'linear');
-				scene.showEffect('poisonwisp', {
+				scene.showEffect('purplewisp', {
 					x: attacker.x + xstep * (i + 1),
 					y: attacker.y + ystep * (i + 1),
 					z: attacker.z + zstep * (i + 1),
